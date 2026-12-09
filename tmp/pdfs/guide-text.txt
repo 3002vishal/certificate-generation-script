@@ -1,0 +1,209 @@
+MOSER BAER TOKEN  /  SCRIPT USER GUIDE
+Windows PowerShell | Based on the supplied scripts | 26 November 2026
+1 / 5
+Set up and create the CA
+Start here. If a valid root-ca entry already exists on the token, skip step 3.
+This guide shows how to generate a user private key on a Moser Baer token, issue a certificate with your
+private root CA, and install the certificate on that token.
+Before you start
+Use Windows PowerShell 5.1+ or PowerShell 7, a full JDK 17+ on PATH, the connected token, and its
+installed PKCS#11 driver. Java and the driver must have matching bitness. Keep all supplied .ps1, .psm1
+and .java files together.
+The default driver is C:\Windows\System32\aetpkss1.dll; the default slot list index is 0. Use the vendor token USER PIN
+when a script prompts for it.
+1. Open PowerShell in the project folder
+Set-Location "C:\path\to\moserbaer-token-test"
+Get-Command java, keytool
+Replace the example path with the folder containing the scripts. Run all commands in this guide from that folder.
+2. Check the connected token
+.\run.ps1 -Check
+Expect a message starting with Ready:. This check does not ask for a PIN or create keys.
+3. Create the root CA once
+.\run.ps1 -CommonName "Organisation Root CA" -Alias root-ca
+Enter the token USER PIN. The script creates the CA key and certificate on the token and saves public
+copies as output\root-ca.pem and output\root-ca.cer.
+Keep using the existing CA. Do not run CA creation for every person. The default CA validity is 3,650 days. Its
+private key stays on the token.
+Which script should I use?
+Script
+Use it to
+run.ps1
+Check the token or create the root CA once.
+new-token-certificate.ps1
+Create a user key and install its certificate on the token.
+sign-csr.ps1
+Sign a CSR supplied from another key location.
+test.ps1
+Run software-only tests without accessing the token.
+
+MOSER BAER TOKEN  /  SCRIPT USER GUIDE
+Windows PowerShell | Based on the supplied scripts | 26 November 2026
+2 / 5
+Create a user certificate
+Main workflow: generate the private key and install the certificate on the token.
+One-token workflow: the CA key and user key must be on the same selected token. This command does not
+provision a second token. It creates a separate user entry alongside root-ca.
+4. Generate and install an email-signing certificate
+Replace the sample alias, email address and name with the person's details. Confirm their identity and email
+address before issuing the certificate.
+.\new-token-certificate.ps1 `
+  -Alias person -IssuerAlias root-ca `
+  -Profile Email -Identity "person@example.com" `
+  -CommonName "Person One" -Name person-token
+Copy the whole command block. The PowerShell backtick (`) must be the last character on each continued line.
+Enter the token USER PIN. The script performs these steps automatically:
+1. Generates an RSA private key directly on the token, marked sensitive and non-exportable.
+2. Creates a CSR and signs it using the existing root-ca key.
+3. Installs the verified certificate under the user alias.
+4. Checks that the installed certificate matches the token private key.
+Values you change most often
+Parameter
+Meaning / example
+-Alias
+person: the user key entry on the token. Use a new alias for a new user.
+-IssuerAlias
+root-ca: the existing CA entry. It must differ from the user alias.
+-Identity
+person@example.com: the email address that will sign messages.
+-CommonName
+Person One: the name in the certificate subject. Quote names with spaces.
+-Name
+person-token: the public output filename prefix; it does not name the token key.
+-Days
+Optional validity in days; default 365. It must fit within the CA lifetime.
+Aliases and output names must start with a letter and use up to 48 letters, digits, underscores or hyphens. For another
+person, change the user alias, identity, common name and output name.
+For each new person: use a new user alias and output name. Keep -IssuerAlias root-ca. More profiles and
+optional settings are listed on page 4.
+
+MOSER BAER TOKEN  /  SCRIPT USER GUIDE
+Windows PowerShell | Based on the supplied scripts | 26 November 2026
+3 / 5
+Verify and sign email
+The certificate is installed on the token; the files below are public copies.
+5. Confirm that installation succeeded
+Look for this final message, then refresh or reopen your vendor token manager:
+Done. Certificate installed on token under alias: person
+End Entity is the correct user certificate type. It has CA:false; root-ca is its issuer.
+Find the public output files
+With -Name person-token, the default folder is output\issued:
+File
+What it contains
+person-token.csr
+The public certificate signing request.
+person-token.cer
+The issued public certificate in DER format.
+person-token.pem
+The same public certificate in PEM format.
+person-token-chain.pem
+The user certificate followed by the root CA certificate.
+The private key remains on the token. The output files contain no private key, and this workflow creates no
+.p12 file.
+Optional: validate the saved certificate
+java .\TokenCheck.java verify-issued `
+  .\output\issued\person-token.cer `
+  .\output\root-ca.pem Email "person@example.com" "Person One"
+Expect Verified: CA-issued Email certificate and the common name. This public-file check needs no token login.
+6. Configure your S/MIME email application
+1. Use an S/MIME email application with compatible token middleware.
+2. Ensure it can access the certificate and its token private key.
+3. Select this signing certificate for the matching email account.
+4. Enable signing, send a test email, and enter the token PIN if prompted.
+The Email profile sets digitalSignature and emailProtection. It supports signing; email encryption and application setup
+are not implemented by these scripts.
+Recipients must trust your private root CA. Verify its fingerprint through a trusted channel before adding its
+public certificate to an appropriate trust store. The scripts do not change trust stores.
+Outlook setup reference: Microsoft: Secure messages with a digital ID in Outlook. Token visibility depends on your
+installed vendor middleware.
+
+MOSER BAER TOKEN  /  SCRIPT USER GUIDE
+Windows PowerShell | Based on the supplied scripts | 26 November 2026
+4 / 5
+Other workflows and options
+Use the external CSR flow only when the requester already has a key and CSR.
+Sign an existing CSR with sign-csr.ps1
+.\sign-csr.ps1 -RequestPath .\request.csr `
+  -Alias root-ca -Profile Email `
+  -Identity "person@example.com" `
+  -CommonName "Person One" -Name external-person
+The CSR file must exist. Here -Alias names the CA key. The script saves external-person.cer, external-person.pem
+and external-person-chain.pem under output\issued. Return the certificate chain to the requester for installation with the
+matching private key. This command does not install the user certificate on the token.
+Choose a different certificate profile
+Change -Profile and supply the matching identity type in either issuance script:
+Profile
+Purpose
+Identity
+Email
+S/MIME email signing
+One email address
+Pdf
+PDF signing; application support varies
+One email address
+Client
+Client authentication
+One email address
+Server
+TLS server signature authentication
+One DNS name
+For Server, use an identity such as app.example.com. Wildcards, IP address SANs and multiple identities are not
+supported. Confirm the requested identity before issuance.
+Use a different driver or token slot
+.\run.ps1 -Check `
+  -ModulePath "C:\path\to\vendor.dll" -SlotIndex 0
+Replace the example DLL path and slot index with values for your token. Pass the same -ModulePath and -SlotIndex to
+the creation/signing command. SlotIndex is a zero-based list position, not a slot ID.
+Optional settings: -OutputDirectory "C:\certificates" changes the output folder. -Days 180 changes validity. -KeySize
+3072 changes newly generated keys on run.ps1 or new-token-certificate.ps1; use a size supported by the token.
+Run the software-only tests (optional)
+powershell -NoProfile -ExecutionPolicy Bypass -File .\test.ps1
+A full JDK with javac is required. Tests create temporary software keystores, report PASS, and clean up. They do not test
+or modify your hardware token.
+
+MOSER BAER TOKEN  /  SCRIPT USER GUIDE
+Windows PowerShell | Based on the supplied scripts | 26 November 2026
+5 / 5
+Fix common problems
+Read the error first. Inspect existing token entries before retrying key creation.
+Common problems
+Message / symptom
+What to do
+Scripts are disabled
+If permitted by your organisation, start a temporary session with powershell
+-NoProfile -ExecutionPolicy Bypass, then run the script there. It applies to that
+session only.
+Driver not found / provider
+check failed
+Confirm the token connection and Java/driver bitness. Supply -ModulePath
+"C:\path\to\vendor.dll" and, if needed, -SlotIndex 0 on token commands. SlotIndex
+is a list position, not a slot ID.
+Need to find a slot
+Run .\run.ps1 -ListSlots. This requires OpenSC pkcs11-tool. You can also inspect
+the vendor token manager.
+CSR not found
+Give sign-csr.ps1 the correct -RequestPath. For a new token key, use
+new-token-certificate.ps1 instead.
+Output already exists
+Choose a fresh -Name. This changes filenames, not the token alias.
+Alias exists / earlier attempt
+failed
+Inspect the token first. Use a new alias for a new key, or explicitly reuse a complete
+user entry as shown below. Do not delete keys blindly.
+PIN rejected / CA lifetime
+too short
+Stop and verify the PIN; scripts do not automatically retry a failed PIN. For lifetime
+errors, choose fewer -Days than the CA has remaining.
+Reuse an existing user key after inspection
+.\new-token-certificate.ps1 `
+  -Alias person -IssuerAlias root-ca `
+  -Profile Email -Identity "person@example.com" `
+  -CommonName "Person One" -UseExistingKey -Name person-retry
+This explicitly reuses the existing key and replaces its user certificate after verification. It requires a complete
+private-key/certificate entry; orphan objects need inspection in the vendor tool.
+Certificate exists, but the email application cannot see it
+Refresh the vendor token manager and confirm the user entry is present. Check that the email application
+supports your token middleware and can access the matching private key. Importing only a public .cer file
+does not make a token key accessible. The script verifies PKCS#11 storage and signing; it does not configure
+Windows or email clients.
+If recipients see an untrusted signature, check root CA trust and confirm that the sender address matches the certificate
+email address. Email signing setup is described on page 3.

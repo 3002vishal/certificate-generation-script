@@ -1,0 +1,4 @@
+output/
+test-output/
+*.class
+*.p12
